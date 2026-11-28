@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAccount, usePublicClient, useReadContract } from "wagmi";
-import { concat, encodeAbiParameters, encodeFunctionData, getAddress, getContractAddress, keccak256, parseAbiParameters, toHex, type Address, type Hex } from "viem";
+import { encodeAbiParameters, encodeFunctionData, getAddress, parseAbiParameters, type Address, type Hex } from "viem";
 import { dcacAbi, erc20Abi } from "./abi";
 import { dep, explorer } from "./config";
 import { useSend, useSendTxs, useStocks, useUsdc, usd } from "./data";
@@ -10,7 +10,7 @@ import { Button, Card, Pill, Spinner, StockLogo } from "./ui";
 import { Connect, SiteFooter, SiteNav } from "./Landing";
 import { go } from "./App";
 import bytecode from "./deploy/bytecode.json";
-import { CREATE2_DEPLOYER } from "./deploy/plan";
+import { CREATE2_DEPLOYER, create2, routedAdapter } from "./deploy/plan";
 import {
   BANKR,
   bankrAbi,
@@ -30,15 +30,13 @@ import {
 
 // ---------------------------------------------------------------- owner wiring (CREATE2, so addresses are known)
 
-export const create2 = (label: string, code: string, args: Hex) => {
-  const salt = keccak256(toHex(`dcac:${label}`));
-  const initCode = concat([code as Hex, args]);
-  return { address: getContractAddress({ opcode: "CREATE2", from: CREATE2_DEPLOYER, salt, bytecode: initCode }), data: concat([salt, initCode]) };
-};
-const ROUTER = create2(
+/// The index router sends everything that isn't an index to the routed adapter, which sends anything without a
+/// two-hop route on to the one-pool venue: DCAC -> index router -> routed adapter -> venue.
+export const ROUTED = routedAdapter(dep.venue);
+export const ROUTER = create2(
   "bankr-index-router",
   bytecode.BankrIndexRouter,
-  encodeAbiParameters(parseAbiParameters("address, address, address, address, address"), [dep.venue, BANKR.poolManager, BANKR.factory, BANKR.hook, dep.usdc]),
+  encodeAbiParameters(parseAbiParameters("address, address, address, address, address"), [ROUTED.address, BANKR.poolManager, BANKR.factory, BANKR.hook, dep.usdc]),
 );
 const navFeed = (index: Address) =>
   create2(`bankr-index-feed:${index.toLowerCase()}`, bytecode.BankrIndexNavFeed, encodeAbiParameters(parseAbiParameters("address, address, address"), [BANKR.lens, BANKR.hook, index]));
@@ -198,6 +196,7 @@ export function IndexPage({ address }: { address: Address }) {
     try {
       if (!own.routerOn) {
         setBusy("Turning on index buys…");
+        await ensure(ROUTED);
         await ensure(ROUTER);
         await send([{ address: dep.dcac, abi: dcacAbi, functionName: "setSwapAdapter", args: [ROUTER.address] }]);
         await own.refetch();

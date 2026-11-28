@@ -19,6 +19,8 @@ Audits: imd.fun audit of `b14b3cc` (2026-11-25) and re-audit of `404e0ce` (2026-
 
 Out of scope: `src/mocks/` (testnet only), `script/`, the keeper and the frontend.
 
+Added after both reviews, not audited: `src/adapters/AerodromeRoutedAdapter.sol` (two-pool USDC → WETH → token routes for cbETH, AERO and LINK; everything else is passed to `AerodromeCLAdapter` unchanged), and the Bankr index router and feed. DCAC's own oracle bound still applies to every fill they make. On a Base fork (Nov 28 2026) $100 buys through the routed adapter filled at 100.00% (cbETH), 99.85% (AERO) and 99.68% (LINK) of the Chainlink-implied amount, and the live DCAC switched to it bought ETH, cbETH, AERO and cbBTC in one run (`test/AerodromeRoutedAdapter.t.sol`).
+
 Tests: `forge test` (68 tests, including `SmartBuys.t.sol`, `SharedBaskets.t.sol` and `PoolTwapFeed.t.sol`). Smart buys and their 0.25% fee premium (`smartFeeBps`, resized budgets on toggle), shared baskets (`createSharedPlan`: the plan's `creator` gets `creatorShareBps` of each buy fee, paid through `_pay` so a blocked creator can't stall the keeper; sharing with yourself records no creator), the TWAP feed and the raised gas budget were added after the first imd.fun audit and covered by the re-audit of `404e0ce`. Coverage of `DCAC.sol`: 83% lines, 52% branches. The adapter has none.
 
 ## Roles and trust

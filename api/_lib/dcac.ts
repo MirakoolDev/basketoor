@@ -68,14 +68,23 @@ type Asset = {
   multiplier: number;
 };
 
+/// cbETH, AERO, LINK: Aerodrome liquidity against WETH, bought in two hops (web/src/deploy/mainnet.ts ROUTED_ASSETS).
+const ROUTED_CRYPTO = [
+  "0x2ae3f1ec7f1f5012cfeab0185bfc7aa3cf0dec22",
+  "0x940181a94a35a4569e4529a3cdfb74e38fd98631",
+  "0x88fb150bdc53a65fe94dea0c9ba0a6daf8c6e196",
+];
+
 async function loadAssets(): Promise<Asset[]> {
   const known = deployment.stocks.map((s) => ({ ...s, token: getAddress(s.token) }));
   const all = (await client.readContract({ address: DCAC, abi: dcacAbi, functionName: "getAssets" })) as Address[];
   const knownSet = new Set(known.map((s) => s.token.toLowerCase()));
   const extra = all.filter((a) => !knownSet.has(a.toLowerCase()));
   const indexFlags = await Promise.all(extra.map((t) => client.readContract({ address: BANKR_FACTORY, abi: isVaultAbi, functionName: "isVault", args: [t] }).catch(() => false)));
-  // Listed after launch: Bankr indexes, and Coinbase stocks (0xb2000000…) priced from their own pool (#/stocks).
+  // Listed after launch: Bankr indexes, Coinbase stocks (0xb2000000…) priced from their own pool, and crypto
+  // bought through WETH, priced by Chainlink (both from #/stocks).
   const isStockToken = (t: string) => t.toLowerCase().startsWith("0xb2" + "0".repeat(20));
+  const isRoutedCrypto = (t: string) => ROUTED_CRYPTO.includes(t.toLowerCase());
 
   const rows: { token: Address; symbol: string; name: string; kind: Asset["kind"]; pricing: string }[] = [
     ...known.map((s) => ({
@@ -90,7 +99,9 @@ async function loadAssets(): Promise<Asset[]> {
         ? [{ token: t, symbol: "", name: "", kind: "index" as Asset["kind"], pricing: "bankr" }]
         : isStockToken(t)
           ? [{ token: t, symbol: "", name: "", kind: "stock" as Asset["kind"], pricing: "twap" }]
-          : [],
+          : isRoutedCrypto(t)
+            ? [{ token: t, symbol: "", name: "", kind: "crypto" as Asset["kind"], pricing: "chainlink-24/7" }]
+            : [],
     ),
   ];
   const out = await Promise.all(

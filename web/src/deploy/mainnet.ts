@@ -18,6 +18,10 @@ export type MainnetAsset = {
 export const MAINNET = {
   usdc: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
   aerodromeClFactory: "0x9CB220581b91b0C83223012FE69688b92aD07a76",
+  aerodromeClFactoryLegacy: "0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A", // Slipstream's first factory: AERO's WETH pool is only here
+  owner: "0x420944b441715E34Dd672AE0Eb4526A7AD7d1EEF", // DCAC's owner; also owns the routed adapter
+  weth: "0x4200000000000000000000000000000000000006",
+  usdcWethPool: "0x4A7af46bC8aBc00048c6c7920a1488DAF568366c", // ETH's listed pool, the first hop of every routed buy
   savingsVault: "0xeE8F4eC5672F09119b96Ab6fB59C27E1b7e44b61", // Gauntlet USDC Prime (Morpho)
   // PoolTwapFeed settings for stocks without Chainlink: a 30-minute window in six 5-minute slices. The feed refuses
   // when a slice, or the pool price now, is more than 150 ticks (about 1.5%) from the median, or when it takes less
@@ -76,3 +80,13 @@ export const ALL_MAINNET_ASSETS: MainnetAsset[] = [
 /// 30-minute TWAP enough to make DCAC accept bad fills). PoolTwapFeed now refuses spikes and thin pools; the owner
 /// lists the other stocks one by one from #/stocks (ListStocks.tsx) once their pool passes.
 export const MAINNET_ASSETS: MainnetAsset[] = ALL_MAINNET_ASSETS.filter((a) => a.chainlink);
+
+/// Crypto whose Aerodrome liquidity is against WETH, not USDC: bought in two hops (USDC -> WETH -> token) by
+/// AerodromeRoutedAdapter and priced by Chainlink like ETH and cbBTC. Each pool is the deepest WETH pool for the
+/// token across Slipstream's two factories (scanned Nov 28 2026). Listed by the owner from #/stocks.
+export type RoutedAsset = { symbol: string; name: string; kind: "crypto"; decimals: number; token: Address; chainlink: Address; pool: Address };
+export const ROUTED_ASSETS: RoutedAsset[] = [
+  { symbol: "cbETH", name: "Coinbase Wrapped Staked ETH", kind: "crypto", decimals: 18, token: "0x2Ae3F1Ec7F1F5012CFEab0185bfc7aa3cf0DEc22", chainlink: "0xd7818272B9e248357d13057AAb0B417aF31E817d", pool: "0x03bf20662F76312aEc31EF28d4a024E1ECa108Af" },
+  { symbol: "AERO", name: "Aerodrome", kind: "crypto", decimals: 18, token: "0x940181a94A35A4569E4529A3CDfB74e38FD98631", chainlink: "0x4EC5970fC728C5f65ba413992CD5fF6FD70fcfF0", pool: "0x82321f3BEB69f503380D6B233857d5C43562e2D0" },
+  { symbol: "LINK", name: "Chainlink", kind: "crypto", decimals: 18, token: "0x88Fb150BDc53A65fe94Dea0c9BA0a6dAf8C6e196", chainlink: "0x17CAb8FE31E32f08326e5E27412894e49B0f9D65", pool: "0x0Ae5f0a9D1B7824d340c56070Dc3a329E4A75a75" },
+];

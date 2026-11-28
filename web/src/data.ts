@@ -4,7 +4,7 @@ import { getWalletClient } from "wagmi/actions";
 import { zeroAddress, type Abi, type Address, type ContractFunctionReturnType, type Hex, type PublicClient } from "viem";
 import { dcacAbi, erc20Abi } from "./abi";
 import { BANKR, bankrAbi } from "./bankr";
-import { ALL_MAINNET_ASSETS } from "./deploy/mainnet";
+import { ALL_MAINNET_ASSETS, ROUTED_ASSETS } from "./deploy/mainnet";
 import { createWalletClient, http as httpTransport, parseAbi } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { chain, dep, dataSuffix, isLocal } from "./config";
@@ -126,15 +126,16 @@ export function useStocks() {
 }
 
 /// Assets the owner listed on DCAC after launch, read from the chain so a new listing needs no app release:
-/// Coinbase stocks priced from their own pool (from #/stocks) and Bankr index tokens (anything Bankr's factory
-/// recognises).
+/// Coinbase stocks priced from their own pool and crypto bought through WETH (both from #/stocks), and Bankr
+/// index tokens (anything Bankr's factory recognises).
 async function listedIndexes(pc: PublicClient, known: Set<string>): Promise<StockInfo[]> {
   if (dep.mock) return [];
   const all = (await pc.readContract({ address: dep.dcac, abi: dcacAbi, functionName: "getAssets" }).catch(() => [])) as Address[];
   const extra = all.filter((a) => !known.has(a.toLowerCase()));
   const out = await Promise.all(
     extra.map(async (token): Promise<StockInfo | undefined> => {
-      const stock = ALL_MAINNET_ASSETS.find((a) => a.token.toLowerCase() === token.toLowerCase());
+      const routed = ROUTED_ASSETS.find((a) => a.token.toLowerCase() === token.toLowerCase());
+      const stock = ALL_MAINNET_ASSETS.find((a) => a.token.toLowerCase() === token.toLowerCase()) ?? routed;
       if (stock) {
         const [[p, updatedAt, usable], [, , , enabled], mult] = await Promise.all([
           pc.readContract({ address: dep.dcac, abi: dcacAbi, functionName: "priceOf", args: [token] }),
@@ -151,7 +152,7 @@ async function listedIndexes(pc: PublicClient, known: Set<string>): Promise<Stoc
           price: Number(p) / 1e8,
           updatedAt: Number(updatedAt),
           usable,
-          pricing: stock.chainlink ? "chainlink" : "twap",
+          pricing: !stock.chainlink ? "twap" : stock.kind === "crypto" ? "chainlink-24/7" : "chainlink",
           multiplier: Number(mult) / 1e18,
         } satisfies StockInfo;
       }

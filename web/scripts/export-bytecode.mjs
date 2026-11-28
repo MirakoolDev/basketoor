@@ -14,6 +14,7 @@ const pick = {
   MockSwapAdapter: "Mocks.sol/MockSwapAdapter.json",
   MockSavingsVault: "Mocks.sol/MockSavingsVault.json",
   AerodromeCLAdapter: "AerodromeCLAdapter.sol/AerodromeCLAdapter.json",
+  AerodromeRoutedAdapter: "AerodromeRoutedAdapter.sol/AerodromeRoutedAdapter.json",
   PoolTwapFeed: "PoolTwapFeed.sol/PoolTwapFeed.json",
   BankrIndexRouter: "BankrIndexRouter.sol/BankrIndexRouter.json",
   BankrIndexNavFeed: "BankrIndexNavFeed.sol/BankrIndexNavFeed.json",

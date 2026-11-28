@@ -8,6 +8,7 @@ import {
   parseAbi,
   parseAbiParameters,
   type Address,
+  toHex,
   type Hex,
 } from "viem";
 import bytecode from "./bytecode.json";
@@ -18,6 +19,22 @@ import { MAINNET, MAINNET_ASSETS, type MainnetAsset } from "./mainnet";
 /// broadcast. Contracts are created through the standard CREATE2 deployer (present on Base, Base Sepolia and
 /// anvil), so every address is known up front and a wallet can deploy and configure in a few batches.
 export const CREATE2_DEPLOYER: Address = "0x4e59b44847b379578588920cA78FbF26c0B4956C";
+
+/// A contract created through the CREATE2 deployer with salt "dcac:<label>": its address, and the deployer calldata.
+export const create2 = (label: string, code: string, args: Hex) => {
+  const salt = keccak256(toHex(`dcac:${label}`));
+  const initCode = concat([code as Hex, args]);
+  return { address: getContractAddress({ opcode: "CREATE2", from: CREATE2_DEPLOYER, salt, bytecode: initCode }), data: concat([salt, initCode]) };
+};
+
+/// Mainnet: the two-hop adapter in front of the one-pool venue. Same address for everyone, so the index router can
+/// name it as its fallback before it exists.
+export const routedAdapter = (venue: Address) =>
+  create2(
+    "routed-adapter",
+    bytecode.AerodromeRoutedAdapter,
+    encodeAbiParameters(parseAbiParameters("address, address, address, address"), [MAINNET.aerodromeClFactory, MAINNET.aerodromeClFactoryLegacy, venue, MAINNET.owner]),
+  );
 
 // Keep in sync with DeployTestnet.s.sol. Seed prices are rough (8 decimals); the keeper's --sync-prices
 // replaces them with Base mainnet Chainlink prices.

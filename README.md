@@ -20,7 +20,7 @@ Deployed to Base mainnet on 2026-11-27 (block 62988364) from the audited launch 
 | Owner | [`0x420944b441715E34Dd672AE0Eb4526A7AD7d1EEF`](https://basescan.org/address/0x420944b441715E34Dd672AE0Eb4526A7AD7d1EEF) |
 | Treasury | [`0x85eb79DBCc50eB3DA0Ee10460109991E863d2666`](https://basescan.org/address/0x85eb79DBCc50eB3DA0Ee10460109991E863d2666) |
 
-15 assets are listed, each priced by Chainlink: NVDA, GOOGL and TSLA (24/7 feeds), META, AAPL, AMZN, MSFT, MSTR, SNDK, SPCX, ANT, CRCL, INTC, ETH and cbBTC. Every token, feed and Aerodrome pool is in [`contracts/deployments/8453.json`](contracts/deployments/8453.json), and the app's About page reads them live from the contract.
+15 assets are listed, each priced by Chainlink: NVDA, GOOGL and TSLA (24/7 feeds), META, AAPL, AMZN, MSFT, MSTR, SNDK, SPCX, ANT, CRCL, INTC, ETH and cbBTC. Every token, feed and Aerodrome pool is in [`contracts/deployments/8453.json`](contracts/deployments/8453.json), and the app's About page reads them live from the contract. More can be listed by the owner from [dcac.fun/#/stocks](https://dcac.fun/#/stocks): stocks priced from their own pool, and cbETH, AERO and LINK, which trade against ETH on Aerodrome and are bought in two hops through `AerodromeRoutedAdapter`.
 
 Launch settings: 0.5% per buy (min $0.10), +0.25% with auto-rebalance, 50% of the fee to the creator on shared baskets, 10% of savings yield, 1.5% max slippage against Chainlink, $1 minimum per asset.
 
@@ -69,7 +69,7 @@ The tools live in `api/_lib/dcac.ts` (Vercel functions; `npx tsx api/_smoke.mts`
 
 ## Layout
 
-- `contracts/`: Foundry. `src/DCAC.sol`, `src/adapters/AerodromeCLAdapter.sol` (mainnet venue: Aerodrome Slipstream pools), `src/adapters/UniswapV3Adapter.sol` (alternative, unused), `src/feeds/PoolTwapFeed.sol` (pool-average price feed for stocks without Chainlink, listed per stock from `#/stocks`), `src/adapters/BankrIndexRouter.sol` + `src/feeds/BankrIndexNavFeed.sol` (Bankr index buys, see above), `src/mocks/` (testnet stand-ins), `test/`, `script/DeployTestnet.s.sol`, `deployments/<chainId>.json`.
+- `contracts/`: Foundry. `src/DCAC.sol`, `src/adapters/AerodromeCLAdapter.sol` (mainnet venue: Aerodrome Slipstream pools), `src/adapters/AerodromeRoutedAdapter.sol` (two-pool routes through WETH for cbETH, AERO and LINK; not deployed yet), `src/adapters/UniswapV3Adapter.sol` (alternative, unused), `src/feeds/PoolTwapFeed.sol` (pool-average price feed for stocks without Chainlink, listed per stock from `#/stocks`), `src/adapters/BankrIndexRouter.sol` + `src/feeds/BankrIndexNavFeed.sol` (Bankr index buys, see above), `src/mocks/` (testnet stand-ins), `test/`, `script/DeployTestnet.s.sol`, `deployments/<chainId>.json`.
 - `keeper/`: Node script that calls `executeDue` and, on testnet, copies real Base mainnet Chainlink prices into the mock feeds. On mainnet a KeeperHub workflow does this instead (below).
 - `web/`: Vite + React + wagmi/viem. Base Account sign-in, EIP-5792 batched approve + create, Base Builder Code attribution (`VITE_BUILDER_CODE`). `#/deploy` (dev server only) deploys everything from your own wallet through the CREATE2 deployer and writes `contracts/deployments/<chainId>.json`; that's how the mainnet deployment was made.
 

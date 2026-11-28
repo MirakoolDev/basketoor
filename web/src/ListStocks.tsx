@@ -8,10 +8,10 @@ import { useSend, useSendTxs } from "./data";
 import { money } from "./format";
 import { Button, Card, Pill, Spinner, StockLogo } from "./ui";
 import { SiteFooter, SiteNav } from "./Landing";
-import { create2 } from "./Indexes";
 import bytecode from "./deploy/bytecode.json";
-import { CREATE2_DEPLOYER, twapFeedArgs } from "./deploy/plan";
-import { ALL_MAINNET_ASSETS, MAINNET, type MainnetAsset } from "./deploy/mainnet";
+import { CREATE2_DEPLOYER, create2, twapFeedArgs } from "./deploy/plan";
+import { ALL_MAINNET_ASSETS, MAINNET, ROUTED_ASSETS, type MainnetAsset, type RoutedAsset } from "./deploy/mainnet";
+import { ROUTED, ROUTER } from "./Indexes";
 
 /// Coinbase stocks with no Chainlink feed, priced instead by PoolTwapFeed from their own Aerodrome pool. This page
 /// runs the feed's checks against each pool live, and lets DCAC's owner list a stock that passes: grow the pool's
@@ -136,6 +136,8 @@ export function ListStocks() {
           </a>
           . Not audited since the fix for the re-audit's findings 1 and 6.
         </p>
+
+        <MoreCrypto isOwner={isOwner} />
       </main>
       <SiteFooter />
     </div>
@@ -218,6 +220,178 @@ function StockRow({ r, isOwner, onDone }: { r: Row; isOwner: boolean; onDone: ()
               {" · "}
               <a className="underline underline-offset-2" href={`${explorer}/address/${r.a.pool}`} target="_blank" rel="noreferrer">
                 pool ↗
+              </a>
+            </>
+          )}
+        </p>
+      )}
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------- crypto bought through WETH
+
+const routedAbi = parseAbi([
+  "function routes(address tokenIn, address tokenOut) view returns (address first, address mid, address second)",
+  "function setRoute(address tokenIn, address mid, address tokenOut, address first, address second)",
+]);
+const feedAbi = parseAbi(["function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)", "function decimals() view returns (uint8)"]);
+const ZERO = "0x0000000000000000000000000000000000000000";
+
+type CryptoRow = { a: RoutedAsset; listed: boolean; routed: boolean; price: number; depthUsd: number };
+
+/// Chainlink's price, what it takes to move the token's WETH pool 1% (in dollars), and how far its listing got.
+function useCryptoRows() {
+  const pc = usePublicClient();
+  return useQuery({
+    queryKey: ["routed-candidates"],
+    enabled: !!pc && !dep.mock,
+    refetchInterval: 60_000,
+    queryFn: async () => {
+      const c = pc as PublicClient;
+      const code = await c.getCode({ address: ROUTED.address });
+      const hasAdapter = !!code && code !== "0x";
+      const [ethPrice] = await c.readContract({ address: dep.dcac, abi: dcacAbi, functionName: "priceOf", args: [MAINNET.weth] });
+      return Promise.all(
+        ROUTED_ASSETS.map(async (a): Promise<CryptoRow> => {
+          const [asset, round, dec, slot0, L, token0, route] = await Promise.all([
+            c.readContract({ address: dep.dcac, abi: dcacAbi, functionName: "assets", args: [a.token] }),
+            c.readContract({ address: a.chainlink, abi: feedAbi, functionName: "latestRoundData" }),
+            c.readContract({ address: a.chainlink, abi: feedAbi, functionName: "decimals" }),
+            c.readContract({ address: a.pool, abi: poolAbi, functionName: "slot0" }),
+            c.readContract({ address: a.pool, abi: poolAbi, functionName: "liquidity" }),
+            c.readContract({ address: a.pool, abi: poolAbi, functionName: "token0" }),
+            hasAdapter ? c.readContract({ address: ROUTED.address, abi: routedAbi, functionName: "routes", args: [MAINNET.usdc, a.token] }) : undefined,
+          ]);
+          const sq = Number(slot0[0]) / 2 ** 96;
+          const wethIs0 = token0.toLowerCase() === MAINNET.weth.toLowerCase();
+          const wethDepth = ((wethIs0 ? Number(L) / sq : Number(L) * sq) * 0.004988) / 1e18;
+          return {
+            a,
+            listed: asset[3],
+            routed: !!route && route[0] !== ZERO,
+            price: Number(round[1]) / 10 ** dec,
+            depthUsd: wethDepth * (Number(ethPrice) / 1e8),
+          };
+        }),
+      );
+    },
+  });
+}
+
+function MoreCrypto({ isOwner }: { isOwner: boolean }) {
+  const rows = useCryptoRows();
+  if (dep.mock) return null;
+  return (
+    <section className="mt-12">
+      <div className="mb-1 font-mono text-xs tracking-widest text-faint uppercase">More crypto</div>
+      <h2 className="headline text-[26px]">Bought through ETH</h2>
+      <p className="mt-2 max-w-2xl text-sm text-muted">
+        These trade against ETH on Aerodrome, not USDC, so DCAC buys them in two steps: USDC to ETH in ETH's own pool, then ETH to the token.
+        Each is priced by Chainlink around the clock, and a fill more than 1.5% from that price is refused like any other buy.
+      </p>
+      {rows.isLoading ? (
+        <Spinner />
+      ) : rows.error ? (
+        <Card className="mt-4">Couldn't read the pools on Base. Try again in a moment.</Card>
+      ) : (
+        <div className="mt-4 space-y-2">
+          {(rows.data ?? []).map((r) => (
+            <CryptoRowView key={r.a.token} r={r} isOwner={isOwner} onDone={() => rows.refetch()} />
+          ))}
+        </div>
+      )}
+      <p className="mt-4 text-xs text-faint">
+        Contract:{" "}
+        <a className="underline underline-offset-2" href="https://github.com/MirakoolDev/basketoor/blob/main/contracts/src/adapters/AerodromeRoutedAdapter.sol" target="_blank" rel="noreferrer">
+          AerodromeRoutedAdapter.sol
+        </a>
+        , not audited. Every other asset keeps its one-pool route.
+      </p>
+    </section>
+  );
+}
+
+function CryptoRowView({ r, isOwner, onDone }: { r: CryptoRow; isOwner: boolean; onDone: () => void }) {
+  const send = useSend();
+  const sendTxs = useSendTxs();
+  const pc = usePublicClient();
+  const [busy, setBusy] = useState<string>();
+  const [error, setError] = useState<string>();
+
+  /// Owner only, each step skipped when done: deploy the routed adapter, add this token's route, make the routed
+  /// adapter DCAC's venue (unless the index router, which sends to it, already is), then enable the token.
+  async function list() {
+    setError(undefined);
+    try {
+      const code = await pc?.getCode({ address: ROUTED.address });
+      if (!code || code === "0x") {
+        setBusy("Deploying the two-step adapter…");
+        await sendTxs([{ to: CREATE2_DEPLOYER, data: ROUTED.data }]);
+      }
+      if (!r.routed) {
+        setBusy("Adding its route…");
+        await send([{ address: ROUTED.address, abi: routedAbi, functionName: "setRoute", args: [MAINNET.usdc, MAINNET.weth, r.a.token, MAINNET.usdcWethPool, r.a.pool] }]);
+      }
+      const venue = String(await pc?.readContract({ address: dep.dcac, abi: dcacAbi, functionName: "swapAdapter" })).toLowerCase();
+      if (venue === dep.venue.toLowerCase()) {
+        setBusy("Switching DCAC to the two-step adapter…");
+        await send([{ address: dep.dcac, abi: dcacAbi, functionName: "setSwapAdapter", args: [ROUTED.address] }]);
+      } else if (venue !== ROUTED.address.toLowerCase() && venue !== ROUTER.address.toLowerCase()) {
+        throw new Error("DCAC's venue is a contract this page doesn't know, so it won't switch it.");
+      }
+      setBusy("Listing…");
+      await send([{ address: dep.dcac, abi: dcacAbi, functionName: "setAsset", args: [r.a.token, r.a.chainlink, true] }]);
+      onDone();
+    } catch (e) {
+      setError((e as { shortMessage?: string }).shortMessage ?? (e as Error).message.split("\n")[0]);
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  return (
+    <Card className="py-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <StockLogo symbol={r.a.symbol} token={r.a.token} kind="crypto" size={32} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 font-semibold">
+            {r.a.symbol}
+            {r.listed ? <Pill tone="up">● listed</Pill> : <Pill tone="brand">ready</Pill>}
+          </div>
+          <div className="truncate text-xs text-muted">{r.a.name}</div>
+        </div>
+        <div className="num w-24 text-right text-sm">
+          <div className="font-semibold">{money(r.price)}</div>
+          <div className="text-[11px] text-faint">Chainlink</div>
+        </div>
+        <div className="num w-28 text-right text-sm">
+          {/* Counts only the liquidity at today's price, so a tightly packed pool (cbETH/WETH) reads huge: cap it. */}
+          <div>{r.depthUsd > 1e6 ? "$1M+" : money(r.depthUsd, { digits: 0 })}</div>
+          <div className="text-[11px] text-faint">to move it 1%</div>
+        </div>
+        {isOwner && !r.listed && (
+          <Button className="w-full sm:w-auto" onClick={list} disabled={!!busy}>
+            {busy ?? "List"}
+          </Button>
+        )}
+      </div>
+      {error && <p className="mt-2 text-sm text-down">{error}</p>}
+      {isOwner && !r.listed && (
+        <p className="mt-2 text-[11px] text-faint">
+          {[
+            "deploy the two-step adapter (once)",
+            !r.routed && "add its route",
+            "point DCAC at the adapter (once)",
+            "enable it on DCAC",
+          ]
+            .filter(Boolean)
+            .join(" → ")}
+          {explorer && (
+            <>
+              {" · "}
+              <a className="underline underline-offset-2" href={`${explorer}/address/${r.a.pool}`} target="_blank" rel="noreferrer">
+                ETH pool ↗
               </a>
             </>
           )}
