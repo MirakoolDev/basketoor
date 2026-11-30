@@ -322,8 +322,8 @@ function Weights({ p, symbols }: { p: PlanView; symbols: string[] }) {
         )}
       </div>
       <div className="mt-3 space-y-2.5">
-        {rows.map((r) => (
-          <div key={r.sym} className="text-sm">
+        {rows.map((r, i) => (
+          <div key={i} className="text-sm">
             <div className="flex justify-between">
               <span className="font-medium">{r.sym}</span>
               <span className="num text-muted">
