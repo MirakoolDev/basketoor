@@ -16,6 +16,7 @@ const pick = {
   AerodromeCLAdapter: "AerodromeCLAdapter.sol/AerodromeCLAdapter.json",
   AerodromeRoutedAdapter: "AerodromeRoutedAdapter.sol/AerodromeRoutedAdapter.json",
   PoolTwapFeed: "PoolTwapFeed.sol/PoolTwapFeed.json",
+  AfterHoursFeed: "AfterHoursFeed.sol/AfterHoursFeed.json",
   BankrIndexRouter: "BankrIndexRouter.sol/BankrIndexRouter.json",
   BankrIndexNavFeed: "BankrIndexNavFeed.sol/BankrIndexNavFeed.json",
 };

@@ -450,6 +450,21 @@ export function useSendTxs() {
   return async (txs: { to: Address; data: Hex; value?: bigint }[], onStep?: (i: number) => void) => {
     if (!pc) throw new Error(`Can't reach ${chain.name} right now. Try again in a moment.`);
     const wallet = await signer();
+    if (txs.length > 1 && !onStep) {
+      try {
+        const caps = await wallet.getCapabilities({ chainId: wallet.chain.id }).catch(() => undefined);
+        const atomic = (caps as { atomic?: { status?: string } } | undefined)?.atomic?.status;
+        if (atomic === "supported" || atomic === "ready") {
+          const { id } = await wallet.sendCalls({ calls: txs.map((t) => ({ to: t.to, data: t.data, value: t.value ?? 0n })) });
+          const res = await wallet.waitForCallsStatus({ id });
+          if (res.status !== "success") throw new Error("Batch failed");
+          await qc.invalidateQueries();
+          return;
+        }
+      } catch (e) {
+        if ((e as { code?: number }).code === 4001) throw e; // user rejected
+      }
+    }
     for (const [i, t] of txs.entries()) {
       onStep?.(i);
       const hash = await (wallet as { sendTransaction: (a: unknown) => Promise<Hex> }).sendTransaction({ to: t.to, data: t.data, value: t.value ?? 0n });

@@ -131,7 +131,7 @@ async function loadAssets(): Promise<Asset[]> {
 }
 
 const PRICING: Record<string, string> = {
-  chainlink: "Chainlink, market hours only",
+  chainlink: "Chainlink while the market is open; with around-the-clock pricing on, its Aerodrome pool's checked 30-minute average otherwise",
   "chainlink-24/7": "Chainlink, 24/7",
   twap: "30-minute average of its Aerodrome pool, refused on spikes or thin liquidity",
   bankr: "basket value plus index fee (Bankr IndexLens)",

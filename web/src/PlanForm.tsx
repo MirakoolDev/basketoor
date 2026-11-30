@@ -363,7 +363,7 @@ export function PlanForm({ editId, copyId }: { editId?: bigint; copyId?: bigint 
           </div>
         )}
         {!q && kind === "stock" && (
-          <p className="mt-3 text-xs text-faint">Tokenized stocks by Coinbase, each priced by Chainlink.{stocks.data?.some((x) => x.pricing === "twap") && ` Stocks marked "market price" have no Chainlink feed: they're priced from a 30-minute average of their own Aerodrome market, which can drift from the stock's exchange price.`} A buy that can't happen (market closed) is retried an hour later. If only part of a basket can buy, say crypto on a weekend, that run still counts as one of your buys and the skipped part's USDC is refunded at the end.</p>
+          <p className="mt-3 text-xs text-faint">Tokenized stocks by Coinbase, each priced by Chainlink.{stocks.data?.some((x) => x.pricing === "twap") && ` Stocks marked "market price" have no Chainlink feed: they're priced from a 30-minute average of their own Aerodrome market, which can drift from the stock's exchange price.`} Stocks buy around the clock: when the exchange is closed they're priced from their own Aerodrome market's checked 30-minute average. If one leg still can't buy, the rest of the basket does, and that leg's USDC stays in the basket.</p>
         )}
       </Card>
 

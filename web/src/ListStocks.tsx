@@ -9,8 +9,8 @@ import { money } from "./format";
 import { Button, Card, Pill, Spinner, StockLogo } from "./ui";
 import { SiteFooter, SiteNav } from "./Landing";
 import bytecode from "./deploy/bytecode.json";
-import { CREATE2_DEPLOYER, create2, twapFeedArgs } from "./deploy/plan";
-import { ALL_MAINNET_ASSETS, MAINNET, ROUTED_ASSETS, type MainnetAsset, type RoutedAsset } from "./deploy/mainnet";
+import { CREATE2_DEPLOYER, afterHoursFeeds, create2, twapFeedArgs } from "./deploy/plan";
+import { ALL_MAINNET_ASSETS, MAINNET, MAINNET_ASSETS, ROUTED_ASSETS, type MainnetAsset, type RoutedAsset } from "./deploy/mainnet";
 import { ROUTED, ROUTER } from "./Indexes";
 
 /// Coinbase stocks with no Chainlink feed, priced instead by PoolTwapFeed from their own Aerodrome pool. This page
@@ -44,7 +44,7 @@ const CHECK_TEXT: Record<Check, string> = {
 const floorDiv = (a: bigint, b: bigint) => (a < 0n && a % b !== 0n ? a / b - 1n : a / b);
 
 /// The same checks PoolTwapFeed makes, computed here so they can be shown before a feed exists.
-async function checkPool(pc: PublicClient, a: MainnetAsset): Promise<Omit<Row, "a" | "listed" | "routed">> {
+async function checkPool(pc: PublicClient, a: MainnetAsset, minDepthUsdc: bigint = T.minDepthUsdc): Promise<Omit<Row, "a" | "listed" | "routed">> {
   const step = T.window / T.slices;
   const ago = Array.from({ length: T.slices + 1 }, (_, i) => T.window - i * step);
   const [slot0, L, token0, observed] = await Promise.all([
@@ -66,7 +66,7 @@ async function checkPool(pc: PublicClient, a: MainnetAsset): Promise<Omit<Row, "
   const means = Array.from({ length: T.slices }, (_, i) => Number(floorDiv(cum[i + 1] - cum[i], BigInt(step))));
   const median = [...means].sort((x, y) => x - y)[Math.floor((means.length - 1) / 2)];
   const far = (t: number) => Math.abs(t - median) > T.maxDeviationTicks;
-  const check: Check = means.some(far) ? "unsteady" : far(spot) ? "spot-away" : depth * 1e6 < Number(T.minDepthUsdc) ? "thin" : "ok";
+  const check: Check = means.some(far) ? "unsteady" : far(spot) ? "spot-away" : depth * 1e6 < Number(minDepthUsdc) ? "thin" : "ok";
   return { price: priceAt(median), depth, check, observations: cardNext };
 }
 
@@ -104,7 +104,9 @@ export function ListStocks() {
     <div className="min-h-dvh">
       <SiteNav />
       <main className="mx-auto max-w-4xl px-4 py-10">
-        <div className="mb-1 font-mono text-xs tracking-widest text-faint uppercase">More stocks</div>
+        <AroundTheClock isOwner={isOwner} />
+
+        <div className="mt-12 mb-1 font-mono text-xs tracking-widest text-faint uppercase">More stocks</div>
         <h1 className="headline text-[34px]">Stocks priced from their own market</h1>
         <p className="mt-2 max-w-2xl text-sm text-muted">
           These Coinbase stocks have no Chainlink feed. DCAC can price them from a 30-minute average of their Aerodrome pool, but only when that
@@ -401,3 +403,148 @@ function CryptoRowView({ r, isOwner, onDone }: { r: CryptoRow; isOwner: boolean;
   );
 }
 
+// ---------------------------------------------------------------- listed stocks, bought around the clock
+
+/// Listed stocks whose Chainlink feed only updates while the exchange is open (NVDA, GOOGL and TSLA have 24/7 feeds).
+const MARKET_HOURS = MAINNET_ASSETS.filter((a) => a.kind === "stock" && !a.allHours);
+const H = MAINNET.afterHours;
+const clAbi = parseAbi(["function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)"]);
+
+type ClockRow = { a: MainnetAsset; on: boolean; open: boolean; check: Check; price: number; depth: number; deployed: number };
+
+function useClockRows() {
+  const pc = usePublicClient();
+  return useQuery({
+    queryKey: ["after-hours"],
+    enabled: !!pc && !dep.mock,
+    refetchInterval: 60_000,
+    queryFn: async () =>
+      Promise.all(
+        MARKET_HOURS.map(async (a): Promise<ClockRow> => {
+          const c = pc as PublicClient;
+          const f = afterHoursFeeds(a);
+          const [asset, round, pool, twapCode, feedCode] = await Promise.all([
+            c.readContract({ address: dep.dcac, abi: dcacAbi, functionName: "assets", args: [a.token] }),
+            c.readContract({ address: a.chainlink!, abi: clAbi, functionName: "latestRoundData" }),
+            checkPool(c, a, H.minDepthUsdc),
+            c.getCode({ address: f.twap.address }),
+            c.getCode({ address: f.feed.address }),
+          ]);
+          return {
+            a,
+            on: asset[0].toLowerCase() === f.feed.address.toLowerCase(),
+            open: Number(round[3]) + H.freshFor >= Date.now() / 1000,
+            check: pool.check,
+            price: pool.price,
+            depth: pool.depth,
+            deployed: [twapCode, feedCode].filter((x) => !!x && x !== "0x").length,
+          };
+        }),
+      ),
+  });
+}
+
+function AroundTheClock({ isOwner }: { isOwner: boolean }) {
+  const rows = useClockRows();
+  const send = useSend();
+  const sendTxs = useSendTxs();
+  const [busy, setBusy] = useState<string>();
+  const [error, setError] = useState<string>();
+  if (dep.mock) return null;
+  const data = rows.data ?? [];
+  const off = data.filter((r) => !r.on);
+
+  /// Owner only: deploy each stock's TWAP and after-hours feed (one batch where the wallet can), then point DCAC
+  /// at the after-hours feeds (one batch). Re-running skips what is done.
+  async function turnOn() {
+    setError(undefined);
+    try {
+      const deploys = off.flatMap((r) => {
+        const f = afterHoursFeeds(r.a);
+        return r.deployed === 2 ? [] : r.deployed === 1 ? [f.feed] : [f.twap, f.feed];
+      });
+      if (deploys.length) {
+        setBusy(`Deploying ${deploys.length} price contracts…`);
+        await sendTxs(deploys.map((d) => ({ to: CREATE2_DEPLOYER, data: d.data })));
+      }
+      setBusy("Switching DCAC's prices…");
+      await send(off.map((r) => ({ address: dep.dcac, abi: dcacAbi, functionName: "setAsset", args: [r.a.token, afterHoursFeeds(r.a).feed.address, true] })));
+      await rows.refetch();
+    } catch (e) {
+      setError((e as { shortMessage?: string }).shortMessage ?? (e as Error).message.split("\n")[0]);
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  return (
+    <section>
+      <div className="mb-1 font-mono text-xs tracking-widest text-faint uppercase">Around the clock</div>
+      <h1 className="headline text-[34px]">Stocks that buy on weekends</h1>
+      <p className="mt-2 max-w-2xl text-sm text-muted">
+        Chainlink stops pricing these stocks when the exchange closes, but their Aerodrome markets trade all the time. With around-the-clock pricing on,
+        DCAC uses Chainlink while the market is open, and the pool's checked 30-minute average the rest of the time, as long as it stays within{" "}
+        {H.maxGapBps / 100}% of Chainlink's last price. Baskets then buy every asset on every run, so they stay on target.
+      </p>
+      {rows.isLoading ? (
+        <Spinner />
+      ) : rows.error ? (
+        <Card className="mt-4">Couldn't read the pools on Base. Try again in a moment.</Card>
+      ) : (
+        <>
+          <div className="mt-4 flex flex-wrap items-center gap-3 text-sm text-muted">
+            <span>
+              {data.length - off.length} of {data.length} on
+            </span>
+            {isOwner && off.length > 0 && (
+              <Button onClick={turnOn} disabled={!!busy}>
+                {busy ?? `Turn on for ${off.length} stocks`}
+              </Button>
+            )}
+          </div>
+          {error && <p className="mt-2 text-sm text-down">{error}</p>}
+          <div className="mt-3 space-y-2">
+            {data.map((r) => (
+              <Card key={r.a.token} className="py-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <StockLogo symbol={r.a.symbol} token={r.a.token} kind="stock" size={32} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 font-semibold">
+                      {r.a.symbol}c{r.on ? <Pill tone="up">● 24/7</Pill> : <Pill>market hours only</Pill>}
+                    </div>
+                    <div className="truncate text-xs text-muted">
+                      {r.a.name} · market {r.open ? "open: Chainlink" : r.check === "ok" ? "closed: pool price" : `closed: ${CLOCK_TEXT[r.check]}`}
+                    </div>
+                  </div>
+                  <div className="num w-24 text-right text-sm">
+                    <div className="font-semibold">{money(r.price)}</div>
+                    <div className="text-[11px] text-faint">pool price</div>
+                  </div>
+                  <div className="num w-28 text-right text-sm">
+                    <div>{money(r.depth, { digits: 0 })}</div>
+                    <div className="text-[11px] text-faint">to move it 1%</div>
+                  </div>
+                </div>
+              </Card>
+            ))}
+          </div>
+          <p className="mt-3 text-xs text-faint">
+            Contract:{" "}
+            <a className="underline underline-offset-2" href="https://github.com/MirakoolDev/basketoor/blob/main/contracts/src/feeds/AfterHoursFeed.sol" target="_blank" rel="noreferrer">
+              AfterHoursFeed.sol
+            </a>
+            , not audited. If the pool fails a check while the market is closed, that stock waits for it and the rest of the basket still buys.
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+const CLOCK_TEXT: Record<Check, string> = {
+  ok: "pool price",
+  "no-history": "pool history too short",
+  unsteady: "pool moved too much, waiting",
+  "spot-away": "pool off its average, waiting",
+  thin: `pool under ${money(Number(H.minDepthUsdc) / 1e6, { digits: 0 })} deep, waiting`,
+};

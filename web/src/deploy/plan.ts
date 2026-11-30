@@ -152,7 +152,7 @@ const mainnetAbi = parseAbi([
 const MAINNET_ASSETS_PER_BATCH = 5;
 
 /// PoolTwapFeed constructor arguments for a stock priced from its own Aerodrome pool.
-export function twapFeedArgs(a: Pick<MainnetAsset, "pool" | "token" | "decimals">): Hex {
+export function twapFeedArgs(a: Pick<MainnetAsset, "pool" | "token" | "decimals">, minDepthUsdc: bigint = MAINNET.twap.minDepthUsdc): Hex {
   const t = MAINNET.twap;
   return encodeAbiParameters(parseAbiParameters("address, address, address, uint8, uint8, uint32, uint8, int24, uint256"), [
     a.pool,
@@ -163,8 +163,22 @@ export function twapFeedArgs(a: Pick<MainnetAsset, "pool" | "token" | "decimals"
     t.window,
     t.slices,
     t.maxDeviationTicks,
-    t.minDepthUsdc,
+    minDepthUsdc,
   ]);
+}
+
+/// A market-hours Chainlink stock made buyable around the clock: its pool's checked TWAP, and the AfterHoursFeed
+/// that answers Chainlink while the market is open and the TWAP while it's closed. The owner lists the stock
+/// with `feed` in place of its Chainlink feed.
+export function afterHoursFeeds(a: MainnetAsset) {
+  const h = MAINNET.afterHours;
+  const twap = create2(`after-hours-twap:${a.token.toLowerCase()}`, bytecode.PoolTwapFeed, twapFeedArgs(a, h.minDepthUsdc));
+  const feed = create2(
+    `after-hours-feed:${a.token.toLowerCase()}`,
+    bytecode.AfterHoursFeed,
+    encodeAbiParameters(parseAbiParameters("address, address, uint32, uint32, uint16"), [a.chainlink!, twap.address, h.freshFor, h.maxClosedFor, h.maxGapBps]),
+  );
+  return { twap, feed };
 }
 
 /// Base mainnet: the Aerodrome swap adapter, DCAC on real USDC with the Gauntlet USDC Prime savings vault,

@@ -27,6 +27,10 @@ export const MAINNET = {
   // when a slice, or the pool price now, is more than 150 ticks (about 1.5%) from the median, or when it takes less
   // than $5,000 to move the pool 1%. Pools must keep 1,200 observations.
   twap: { window: 1800, slices: 6, maxDeviationTicks: 150, minDepthUsdc: 5_000_000_000n, observations: 1200 },
+  // AfterHoursFeed, for Chainlink stocks whose feed stops when the exchange closes: Chainlink while it updated in
+  // the last 2 hours, else the pool's checked TWAP (same checks, $1,000 minimum depth) within 10% of Chainlink's
+  // last price, for up to 100 hours after it (a long weekend). Then nothing until Chainlink is back.
+  afterHours: { freshFor: 7200, maxClosedFor: 360_000, maxGapBps: 1_000, minDepthUsdc: 1_000_000_000n },
   // Launch fees, set at deploy. The owner can change them any time with setFees; each basket keeps the fees it
   // was created with. (The minimum buy, $1 per asset, is separate: setLimits.)
   fees: { feeBps: 50, minFee: 100_000n, yieldFeeBps: 1_000 }, // 0.5% per buy, $0.10 minimum fee, 10% of savings yield

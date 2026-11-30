@@ -10,7 +10,7 @@ DCAC runs recurring buys (dollar-cost averaging) on Base. A person picks up to 5
 
 - **Assets:** Coinbase tokenized stocks (NVDA, AAPL, TSLA and more, priced by Chainlink), crypto (ETH, cbBTC), and **Bankr index tokens** listed on DCAC (one token backed by a basket of stocks and crypto).
 - **Every fill is checked** against the asset's oracle price. A buy more than 1.5% worse is refused, and nothing is spent.
-- **Closed markets:** if a stock can't be priced (market closed), that part of the buy is skipped and its USDC stays in the plan.
+- **Closed markets:** stocks with around-the-clock pricing (see dcac.fun/#/stocks) are priced from their own Aerodrome pool while the exchange is closed. If a stock still can't be priced, that part of the buy is skipped and its USDC stays in the plan.
 - **Savings yield:** USDC waiting to be spent earns yield in a Morpho vault (on by default).
 - **Auto-rebalance (optional):** each buy is split toward the target mix (+0.25% fee).
 - **Fee:** 0.5% of each buy, at least $0.10. Read live from the contract; `dcac_quote` always shows the current numbers.
