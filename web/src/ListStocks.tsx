@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAccount, usePublicClient, useReadContract } from "wagmi";
-import { getAddress, parseAbi, type PublicClient } from "viem";
+import { encodeFunctionData, getAddress, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { dcacAbi } from "./abi";
 import { dep, explorer } from "./config";
 import { useSend, useSendTxs } from "./data";
@@ -26,6 +26,33 @@ const poolAbi = parseAbi([
   "function observe(uint32[] secondsAgos) view returns (int56[] tickCumulatives, uint160[] secondsPerLiquidityCumulativeX128s)",
   "function increaseObservationCardinalityNext(uint16 observationCardinalityNext)",
 ]);
+/// Multicall3 (same address on every chain). Bundles calls anyone may make into one transaction, so they cost one
+/// signature even in a wallet that can't batch. Owner-only calls can't go through it: the caller would be Multicall3.
+const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11" as const;
+const multicallAbi = parseAbi(["function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[])"]);
+/// Split so each transaction stays well under Base's 16.7M per-transaction gas cap. A deploy costs roughly 250 gas
+/// per byte of its init code (code storage plus calldata) and ~100k on top; a PoolTwapFeed is ~1.6M.
+/// Growing a pool's history costs ~23k per new observation slot, so those calls pass their own `gas`.
+function multicall(calls: { to: Address; data: Hex; gas?: number }[]): { to: Address; data: Hex }[] {
+  const BUDGET = 10_000_000;
+  const cost = (c: { data: Hex; gas?: number }) => c.gas ?? ((c.data.length - 2) / 2) * 250 + 100_000;
+  const chunks: { to: Address; data: Hex }[][] = [];
+  let used = Infinity;
+  for (const c of calls) {
+    if (used + cost(c) > BUDGET) {
+      chunks.push([]);
+      used = 0;
+    }
+    chunks[chunks.length - 1].push(c);
+    used += cost(c);
+  }
+  return chunks.map((chunk) =>
+    chunk.length === 1
+      ? chunk[0]
+      : { to: MULTICALL3, data: encodeFunctionData({ abi: multicallAbi, functionName: "aggregate3", args: [chunk.map((c) => ({ target: c.to, allowFailure: false, callData: c.data }))] }) },
+  );
+}
+
 const adapterAbi = parseAbi(["function pools(address tokenIn, address tokenOut) view returns (address)", "function setPool(address tokenIn, address tokenOut, address pool)"]);
 
 export const twapFeed = (a: MainnetAsset) => create2(`twap-feed:${a.token.toLowerCase()}`, bytecode.PoolTwapFeed, twapFeedArgs(a));
@@ -100,7 +127,6 @@ export function ListStocks() {
   const sorted = [...data].sort((x, y) => Number(x.listed) - Number(y.listed) || order[x.check] - order[y.check] || y.depth - x.depth);
   const readyRows = data.filter((r) => !r.listed && r.check === "ok");
   const ready = readyRows.length;
-  const send = useSend();
   const sendTxs = useSendTxs();
   const pc = usePublicClient();
   const [busy, setBusy] = useState<string>();
@@ -111,24 +137,33 @@ export function ListStocks() {
   async function listAll() {
     setError(undefined);
     try {
-      const grow = readyRows.filter((r) => r.observations < T.observations);
-      if (grow.length) {
-        setBusy("Growing price history…");
-        await send(grow.map((r) => ({ address: r.a.pool, abi: poolAbi, functionName: "increaseObservationCardinalityNext", args: [T.observations] })));
-      }
+      setBusy("Preparing…");
       const codes = await Promise.all(readyRows.map((r) => pc?.getCode({ address: twapFeed(r.a).address })));
-      const deploys = readyRows.filter((_, i) => !codes[i] || codes[i] === "0x");
-      if (deploys.length) {
-        setBusy(`Deploying ${deploys.length} price feeds…`);
-        await sendTxs(deploys.map((r) => ({ to: CREATE2_DEPLOYER, data: twapFeed(r.a).data })));
-      }
-      const unrouted = readyRows.filter((r) => !r.routed);
-      if (unrouted.length) {
-        setBusy("Routing through their pools…");
-        await send(unrouted.map((r) => ({ address: dep.venue, abi: adapterAbi, functionName: "setPool", args: [MAINNET.usdc, r.a.token, r.a.pool] })));
+      // Anyone may grow a pool's history or deploy a feed, so those go in one Multicall3 transaction.
+      const open = [
+        ...readyRows
+          .filter((r) => r.observations < T.observations)
+          .map((r) => ({
+            to: r.a.pool,
+            data: encodeFunctionData({ abi: poolAbi, functionName: "increaseObservationCardinalityNext", args: [T.observations] }),
+            gas: (T.observations - r.observations) * 23_500 + 100_000, // 900 -> 1,200 measured at 6.97M
+          })),
+        ...readyRows.filter((_, i) => !codes[i] || codes[i] === "0x").map((r) => ({ to: CREATE2_DEPLOYER, data: twapFeed(r.a).data })),
+      ];
+      const owner = [
+        ...readyRows
+          .filter((r) => !r.routed)
+          .map((r) => ({ to: dep.venue, data: encodeFunctionData({ abi: adapterAbi, functionName: "setPool", args: [MAINNET.usdc, r.a.token, r.a.pool] }) })),
+        ...readyRows.map((r) => ({ to: dep.dcac, data: encodeFunctionData({ abi: dcacAbi, functionName: "setAsset", args: [r.a.token, twapFeed(r.a).address, true] }) })),
+      ];
+      // A wallet batch runs as one transaction, so each heavy chunk goes alone; the light owner calls go together.
+      const heavy = multicall(open);
+      for (const [i, tx] of heavy.entries()) {
+        setBusy(`Preparing price feeds ${i + 1} of ${heavy.length}…`);
+        await sendTxs([tx]);
       }
       setBusy(`Listing ${readyRows.length} stocks…`);
-      await send(readyRows.map((r) => ({ address: dep.dcac, abi: dcacAbi, functionName: "setAsset", args: [r.a.token, twapFeed(r.a).address, true] })));
+      await sendTxs(owner);
       await rows.refetch();
     } catch (e) {
       setError((e as { shortMessage?: string }).shortMessage ?? (e as Error).message.split("\n")[0]);
@@ -491,7 +526,6 @@ function useClockRows() {
 
 function AroundTheClock({ isOwner }: { isOwner: boolean }) {
   const rows = useClockRows();
-  const send = useSend();
   const sendTxs = useSendTxs();
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
@@ -508,12 +542,18 @@ function AroundTheClock({ isOwner }: { isOwner: boolean }) {
         const f = afterHoursFeeds(r.a);
         return r.deployed === 2 ? [] : r.deployed === 1 ? [f.feed] : [f.twap, f.feed];
       });
-      if (deploys.length) {
-        setBusy(`Deploying ${deploys.length} price contracts…`);
-        await sendTxs(deploys.map((d) => ({ to: CREATE2_DEPLOYER, data: d.data })));
+      const heavy = multicall(deploys.map((d) => ({ to: CREATE2_DEPLOYER, data: d.data })));
+      for (const [i, tx] of heavy.entries()) {
+        setBusy(`Deploying price contracts ${i + 1} of ${heavy.length}…`);
+        await sendTxs([tx]);
       }
-      setBusy("Switching DCAC's prices…");
-      await send(off.map((r) => ({ address: dep.dcac, abi: dcacAbi, functionName: "setAsset", args: [r.a.token, afterHoursFeeds(r.a).feed.address, true] })));
+      setBusy(`Turning on ${off.length} stocks…`);
+      await sendTxs([
+        ...off.map((r) => ({
+          to: dep.dcac,
+          data: encodeFunctionData({ abi: dcacAbi, functionName: "setAsset", args: [r.a.token, afterHoursFeeds(r.a).feed.address, true] }),
+        })),
+      ]);
       await rows.refetch();
     } catch (e) {
       setError((e as { shortMessage?: string }).shortMessage ?? (e as Error).message.split("\n")[0]);

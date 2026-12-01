@@ -451,18 +451,20 @@ export function useSendTxs() {
     if (!pc) throw new Error(`Can't reach ${chain.name} right now. Try again in a moment.`);
     const wallet = await signer();
     if (txs.length > 1 && !onStep) {
+      // Ask for one batch whatever the wallet reports (some, like Uniswap's, answer getCapabilities in an older
+      // shape). Only a refusal to batch falls back to one by one; a failure after the batch was sent is final, so
+      // nothing is ever sent twice.
+      let id: string | undefined;
       try {
-        const caps = await wallet.getCapabilities({ chainId: wallet.chain.id }).catch(() => undefined);
-        const atomic = (caps as { atomic?: { status?: string } } | undefined)?.atomic?.status;
-        if (atomic === "supported" || atomic === "ready") {
-          const { id } = await wallet.sendCalls({ calls: txs.map((t) => ({ to: t.to, data: t.data, value: t.value ?? 0n })) });
-          const res = await wallet.waitForCallsStatus({ id });
-          if (res.status !== "success") throw new Error("Batch failed");
-          await qc.invalidateQueries();
-          return;
-        }
+        ({ id } = await wallet.sendCalls({ calls: txs.map((t) => ({ to: t.to, data: t.data, value: t.value ?? 0n })) }));
       } catch (e) {
         if ((e as { code?: number }).code === 4001) throw e; // user rejected
+      }
+      if (id) {
+        const res = await wallet.waitForCallsStatus({ id });
+        if (res.status !== "success") throw new Error("Batch failed");
+        await qc.invalidateQueries();
+        return;
       }
     }
     for (const [i, t] of txs.entries()) {
@@ -483,21 +485,21 @@ export function useSend() {
     const wallet = await signer();
     const finish = () => qc.invalidateQueries();
     if (calls.length > 1) {
+      // Same as useSendTxs: always try one batch; fall back only if the wallet refuses it.
+      let id: string | undefined;
       try {
-        const caps = await wallet.getCapabilities({ chainId: wallet.chain.id }).catch(() => undefined);
-        const atomic = (caps as { atomic?: { status?: string } } | undefined)?.atomic?.status;
-        if (atomic === "supported" || atomic === "ready") {
-          const { id } = await wallet.sendCalls({
-            calls: calls.map((c) => ({ to: c.address, abi: c.abi, functionName: c.functionName, args: c.args, value: c.value })) as never,
-            capabilities: dataSuffix ? { dataSuffix: { value: dataSuffix, optional: true } } : undefined,
-          });
-          const res = await wallet.waitForCallsStatus({ id });
-          if (res.status !== "success") throw new Error("Batch failed");
-          await finish();
-          return;
-        }
+        ({ id } = await wallet.sendCalls({
+          calls: calls.map((c) => ({ to: c.address, abi: c.abi, functionName: c.functionName, args: c.args, value: c.value })) as never,
+          capabilities: dataSuffix ? { dataSuffix: { value: dataSuffix, optional: true } } : undefined,
+        }));
       } catch (e) {
         if ((e as { code?: number }).code === 4001) throw e; // user rejected
+      }
+      if (id) {
+        const res = await wallet.waitForCallsStatus({ id });
+        if (res.status !== "success") throw new Error("Batch failed");
+        await finish();
+        return;
       }
     }
     for (const c of calls) {
