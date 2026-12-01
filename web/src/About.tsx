@@ -157,7 +157,9 @@ export function About() {
                             {s.usable ? money(s.price, { digits: s.price < 1 ? 4 : 2 }) : "Stale: buys skip"} ·{" "}
                             {s.pricing === "twap"
                               ? "Aerodrome 30-min TWAP"
-                              : `${s.pricing === "chainlink-24/7" ? "Chainlink 24/7" : "Chainlink"}, updated ${s.updatedAt ? dateTime(s.updatedAt) : "never"}`}{" "}
+                              : s.pricing === "bankr"
+                                ? `Basket value, updated ${s.updatedAt ? dateTime(s.updatedAt) : "never"}`
+                                : `${s.pricing === "chainlink-24/7" ? "Chainlink 24/7" : "Chainlink"}, updated ${s.updatedAt ? dateTime(s.updatedAt) : "never"}`}{" "}
                             · {s.decimals} decimals
                           </div>
                         </div>

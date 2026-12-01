@@ -78,9 +78,10 @@ async function get<T>(path: string): Promise<T> {
   return r.json() as Promise<T>;
 }
 
-export function useIndexes() {
+export function useIndexes(enabled = true) {
   return useQuery({
     queryKey: ["bankr-indexes"],
+    enabled,
     staleTime: 60_000,
     queryFn: async () => {
       const all: IndexSummary[] = [];

@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Address } from "viem";
 import { coinbaseStockLogo, logoAddressFor, useTokenList } from "./tokens";
 import { LOGOS } from "./logos";
+import { useIndexes } from "./bankr";
 import type { PlanView, StockInfo } from "./data";
 
 /// An asset's logo, trying in order:
-///  1. the explicit `src` (e.g. a token-list logo for an unlisted token),
+///  1. the explicit `src` (e.g. a token-list logo for an unlisted token), or a Bankr index's own image,
 ///  2. the CoinGecko Base token list logo for its (mainnet) address,
 ///  3. Coinbase's official tokenized-stock logo, for stocks,
 ///  4. a bundled one-color brand mark,
@@ -24,18 +25,23 @@ export function StockLogo({
   size?: number;
 }) {
   const list = useTokenList();
+  const indexes = useIndexes(kind === "index");
   // Coinbase stock tokens are named NVDAc onchain; logos are keyed by the ticker itself.
   symbol = kind === "stock" ? symbol.replace(/c$/, "") : symbol;
   const sources = useMemo(() => {
     const s: string[] = [];
     if (src) s.push(src);
+    if (kind === "index" && token) {
+      const img = indexes.data?.find((i) => i.address.toLowerCase() === token.toLowerCase())?.imageUrl;
+      if (img) s.push(img);
+    }
     if (token) {
       const t = list.data?.byAddress.get(logoAddressFor(symbol, token).toLowerCase());
       if (t?.logoURI && kind !== "stock") s.push(t.logoURI);
     }
     if (kind === "stock") s.push(coinbaseStockLogo(symbol));
     return s;
-  }, [src, token, kind, symbol, list.data]);
+  }, [src, token, kind, symbol, list.data, indexes.data]);
   const [failed, setFailed] = useState(0);
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
