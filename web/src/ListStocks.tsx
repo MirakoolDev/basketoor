@@ -98,7 +98,44 @@ export function ListStocks() {
   const data = rows.data ?? [];
   const order: Record<Check, number> = { ok: 0, thin: 1, unsteady: 2, "spot-away": 3, "no-history": 4 };
   const sorted = [...data].sort((x, y) => Number(x.listed) - Number(y.listed) || order[x.check] - order[y.check] || y.depth - x.depth);
-  const ready = data.filter((r) => !r.listed && r.check === "ok").length;
+  const readyRows = data.filter((r) => !r.listed && r.check === "ok");
+  const ready = readyRows.length;
+  const send = useSend();
+  const sendTxs = useSendTxs();
+  const pc = usePublicClient();
+  const [busy, setBusy] = useState<string>();
+  const [error, setError] = useState<string>();
+
+  /// Owner only: list every ready stock at once, one step per batch (where the wallet can batch). Re-running skips
+  /// what is already done.
+  async function listAll() {
+    setError(undefined);
+    try {
+      const grow = readyRows.filter((r) => r.observations < T.observations);
+      if (grow.length) {
+        setBusy("Growing price history…");
+        await send(grow.map((r) => ({ address: r.a.pool, abi: poolAbi, functionName: "increaseObservationCardinalityNext", args: [T.observations] })));
+      }
+      const codes = await Promise.all(readyRows.map((r) => pc?.getCode({ address: twapFeed(r.a).address })));
+      const deploys = readyRows.filter((_, i) => !codes[i] || codes[i] === "0x");
+      if (deploys.length) {
+        setBusy(`Deploying ${deploys.length} price feeds…`);
+        await sendTxs(deploys.map((r) => ({ to: CREATE2_DEPLOYER, data: twapFeed(r.a).data })));
+      }
+      const unrouted = readyRows.filter((r) => !r.routed);
+      if (unrouted.length) {
+        setBusy("Routing through their pools…");
+        await send(unrouted.map((r) => ({ address: dep.venue, abi: adapterAbi, functionName: "setPool", args: [MAINNET.usdc, r.a.token, r.a.pool] })));
+      }
+      setBusy(`Listing ${readyRows.length} stocks…`);
+      await send(readyRows.map((r) => ({ address: dep.dcac, abi: dcacAbi, functionName: "setAsset", args: [r.a.token, twapFeed(r.a).address, true] })));
+      await rows.refetch();
+    } catch (e) {
+      setError((e as { shortMessage?: string }).shortMessage ?? (e as Error).message.split("\n")[0]);
+    } finally {
+      setBusy(undefined);
+    }
+  }
 
   return (
     <div className="min-h-dvh">
@@ -121,9 +158,17 @@ export function ListStocks() {
           <Card className="mt-6">Couldn't read the pools on Base. Try again in a moment.</Card>
         ) : (
           <>
-            <div className="mt-6 text-sm text-muted">
-              {data.filter((r) => r.listed).length} listed · {ready} ready to list · {data.length} in all
+            <div className="mt-6 flex flex-wrap items-center gap-3 text-sm text-muted">
+              <span>
+                {data.filter((r) => r.listed).length} listed · {ready} ready to list · {data.length} in all
+              </span>
+              {isOwner && ready > 0 && (
+                <Button onClick={listAll} disabled={!!busy}>
+                  {busy ?? `List all ${ready} ready`}
+                </Button>
+              )}
             </div>
+            {error && <p className="mt-2 text-sm text-down">{error}</p>}
             <div className="mt-3 space-y-2">
               {sorted.map((r) => (
                 <StockRow key={r.a.token} r={r} isOwner={isOwner} onDone={() => rows.refetch()} />
