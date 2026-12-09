@@ -12,6 +12,7 @@ import bytecode from "./deploy/bytecode.json";
 import { CREATE2_DEPLOYER, afterHoursFeeds, create2, twapFeedArgs } from "./deploy/plan";
 import { ALL_MAINNET_ASSETS, MAINNET, MAINNET_ASSETS, ROUTED_ASSETS, type MainnetAsset, type RoutedAsset } from "./deploy/mainnet";
 import { ROUTED, ROUTER } from "./Indexes";
+import { RANDOM_KEEPER, useRandomTimeReady } from "./randomTime";
 
 /// Coinbase stocks with no Chainlink feed, priced instead by PoolTwapFeed from their own Aerodrome pool. This page
 /// runs the feed's checks against each pool live, and lets DCAC's owner list a stock that passes: grow the pool's
@@ -176,6 +177,7 @@ export function ListStocks() {
     <div className="min-h-dvh">
       <SiteNav />
       <main className="mx-auto max-w-4xl px-4 py-10">
+        {isOwner && <RandomTimes />}
         <AroundTheClock isOwner={isOwner} />
 
         <div className="mt-12 mb-1 font-mono text-xs tracking-widest text-faint uppercase">More stocks</div>
@@ -633,3 +635,60 @@ const CLOCK_TEXT: Record<Check, string> = {
   "spot-away": "pool off its average, waiting",
   thin: `pool under ${money(Number(H.minDepthUsdc) / 1e6, { digits: 0 })} deep, waiting`,
 };
+
+// ---------------------------------------------------------------- random buy times (owner only)
+
+const keeperAdminAbi = parseAbi(["function setKeeper(address keeper, bool allowed)"]);
+
+/// Owner only: deploy RandomTimeKeeper and make it one of DCAC's keepers, then point KeeperHub at it.
+function RandomTimes() {
+  const ready = useRandomTimeReady();
+  const pc = usePublicClient();
+  const sendTxs = useSendTxs();
+  const [busy, setBusy] = useState<string>();
+  const [error, setError] = useState<string>();
+  if (dep.mock) return null;
+
+  async function turnOn() {
+    setError(undefined);
+    try {
+      setBusy("Turning on…");
+      const code = await pc?.getCode({ address: RANDOM_KEEPER.address });
+      await sendTxs([
+        ...(!code || code === "0x" ? [{ to: CREATE2_DEPLOYER, data: RANDOM_KEEPER.data }] : []),
+        { to: dep.dcac, data: encodeFunctionData({ abi: keeperAdminAbi, functionName: "setKeeper", args: [RANDOM_KEEPER.address, true] }) },
+      ]);
+    } catch (e) {
+      setError((e as { shortMessage?: string }).shortMessage ?? (e as Error).message.split("\n")[0]);
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  return (
+    <Card className="mb-10">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="font-semibold">
+            Random buy times {ready ? <Pill tone="up">● on</Pill> : <Pill>off</Pill>}
+          </div>
+          <div className="mt-0.5 text-sm text-muted">
+            Lets daily and longer plans buy at a random moment in the first half of their interval. Contract:{" "}
+            <span className="font-mono text-xs">{RANDOM_KEEPER.address}</span>
+          </div>
+        </div>
+        {!ready && (
+          <Button onClick={turnOn} disabled={!!busy}>
+            {busy ?? "Turn on"}
+          </Button>
+        )}
+      </div>
+      {error && <p className="mt-2 text-sm text-down">{error}</p>}
+      <p className="mt-3 text-xs text-muted">
+        Then in KeeperHub, change the "DCAC Keeper (Base)" workflow: Read Contract <span className="font-mono">dueCount()</span> and Write
+        Contract <span className="font-mono">run(3)</span> on the address above, instead of DCAC's <span className="font-mono">dueCount()</span> and{" "}
+        <span className="font-mono">executeDue(3)</span>. Until then, every plan buys right when it's due.
+      </p>
+    </Card>
+  );
+}

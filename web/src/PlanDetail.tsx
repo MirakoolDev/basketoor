@@ -7,6 +7,7 @@ import { countdown, date, dateTime, every, money, pct, qty, short } from "./form
 import { BottomBar, Button, Card, Pill, Row, Spinner, StockLogo, valuePlan } from "./ui";
 import { go } from "./App";
 import { basketLink } from "./share";
+import { RANDOM_KEEPER, RANDOM_MIN_INTERVAL, halfWindow, randomTimeAbi, usePlanRandomTime, useRandomTimeReady } from "./randomTime";
 
 type Tab = "status" | "orders" | "settings";
 
@@ -83,7 +84,7 @@ export function PlanDetail({ id }: { id: bigint }) {
         </div>
       </Card>
 
-      {p.active && <NextBuy p={p} stocks={stocks.data} now={now} />}
+      {p.active && <NextBuy p={p} stocks={stocks.data} now={now} mine={mine} />}
 
       <div className="flex gap-1 rounded-full bg-surface p-1 ring-1 ring-line">
         {(["status", "orders", "settings"] as Tab[]).map((t) => (
@@ -237,7 +238,26 @@ function ShareButton({ p }: { p: PlanView }) {
 
 /// What happens next and anything that would stop it: when, how much, into what, and which parts can't buy
 /// right now (a closed market, a stale index price), in the terms the contract applies them.
-function NextBuy({ p, stocks, now }: { p: PlanView; stocks?: StockInfo[]; now: number }) {
+function NextBuy({ p, stocks, now, mine }: { p: PlanView; stocks?: StockInfo[]; now: number; mine: boolean }) {
+  const ready = useRandomTimeReady();
+  const random = usePlanRandomTime(p.id, ready);
+  const canRandom = ready && p.interval >= RANDOM_MIN_INTERVAL;
+  const randomOn = canRandom && random.on && p.skippedRuns === 0;
+  const send = useSend();
+  const [toggling, setToggling] = useState(false);
+  const [toggleError, setToggleError] = useState<string>();
+  async function toggleRandom() {
+    setToggling(true);
+    setToggleError(undefined);
+    try {
+      await send([{ address: RANDOM_KEEPER.address, abi: randomTimeAbi, functionName: "setRandomTime", args: [p.id, !random.on] }]);
+      await random.refetch();
+    } catch (e) {
+      setToggleError((e as { shortMessage?: string }).shortMessage ?? (e as Error).message.split("\n")[0]);
+    } finally {
+      setToggling(false);
+    }
+  }
   const legs = p.legs
     .filter((l) => l.amount > 0n)
     .map((l) => ({ ...l, stock: stocks?.find((s) => s.token.toLowerCase() === l.token.toLowerCase()) }));
@@ -256,8 +276,21 @@ function NextBuy({ p, stocks, now }: { p: PlanView; stocks?: StockInfo[]; now: n
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="text-sm text-muted">Next buy · {p.buysDone + 1} of {p.maxBuys}</div>
-          <div className="num headline mt-1 text-[26px]">{due ? "Due now" : `in ${countdown(p.nextRun, now)}`}</div>
-          <div className="text-xs text-faint">{due ? "The keeper checks every few minutes." : dateTime(p.nextRun)}</div>
+          {randomOn && random.latest !== undefined ? (
+            <>
+              <div className="num headline mt-1 text-[26px]">
+                {due ? `within ${countdown(random.latest, now)}` : `in ${countdown(p.nextRun, now)}–${countdown(random.latest, now)}`}
+              </div>
+              <div className="text-xs text-faint">
+                At a random time between {dateTime(p.nextRun)} and {dateTime(random.latest)}.
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="num headline mt-1 text-[26px]">{due ? "Due now" : `in ${countdown(p.nextRun, now)}`}</div>
+              <div className="text-xs text-faint">{due ? "The keeper checks every few minutes." : dateTime(p.nextRun)}</div>
+            </>
+          )}
         </div>
         <div className="text-right">
           <div className="num text-lg font-semibold">{money(usd(per))}</div>
@@ -297,6 +330,20 @@ function NextBuy({ p, stocks, now }: { p: PlanView; stocks?: StockInfo[]; now: n
             : `Budget covers ${covered} of the ${left} buys left. Add funds with Modify to keep it going.`}
         </li>
       </ul>
+      {canRandom && mine && (
+        <label className="mt-4 flex items-start justify-between gap-4 border-t border-line pt-3">
+          <div>
+            <div className="text-sm font-semibold">Random buy time</div>
+            <div className="mt-0.5 text-xs text-muted">
+              Each buy happens at a random moment in the {halfWindow(p.interval)} after it's due, instead of at the same minute every time.
+              Nobody can tell when in advance. Your schedule doesn't shift: you still get one buy {every(p.interval)}.
+            </div>
+            {toggleError && <div className="mt-1 text-xs text-down">{toggleError}</div>}
+          </div>
+          <input type="checkbox" checked={random.on} disabled={toggling} onChange={toggleRandom} className="mt-1 h-5 w-5 accent-brand" />
+        </label>
+      )}
+      {canRandom && !mine && random.on && <p className="mt-3 text-xs text-muted">Random buy time is on for this basket.</p>}
     </Card>
   );
 }

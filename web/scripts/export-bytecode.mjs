@@ -19,6 +19,7 @@ const pick = {
   AfterHoursFeed: "AfterHoursFeed.sol/AfterHoursFeed.json",
   BankrIndexRouter: "BankrIndexRouter.sol/BankrIndexRouter.json",
   BankrIndexNavFeed: "BankrIndexNavFeed.sol/BankrIndexNavFeed.json",
+  RandomTimeKeeper: "RandomTimeKeeper.sol/RandomTimeKeeper.json",
 };
 
 const result = {};

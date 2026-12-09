@@ -12,6 +12,7 @@ import { COINBASE_STOCKS } from "./coinbaseStocks";
 import { basketOf, readShared } from "./share";
 import { Connect } from "./Landing";
 import { short } from "./format";
+import { RANDOM_KEEPER, RANDOM_MIN_INTERVAL, halfWindow, randomTimeAbi, usePlanRandomTime, useRandomTimeReady } from "./randomTime";
 
 const MAX = 5;
 const DAY = 86400;
@@ -40,6 +41,8 @@ export function PlanForm({ editId, copyId }: { editId?: bigint; copyId?: bigint 
   const plan = editing ? existing.data : undefined;
   const send = useSend();
   const { address: account } = useAccount();
+  const randomReady = useRandomTimeReady();
+  const planRandom = usePlanRandomTime(editId, randomReady && editing);
 
   const [selected, setSelected] = useState<Address[]>([]);
   const [kind, setKind] = useState<"stock" | "crypto" | "index">("stock");
@@ -50,6 +53,7 @@ export function PlanForm({ editId, copyId }: { editId?: bigint; copyId?: bigint 
   const [buys, setBuys] = useState("30");
   const [savings, setSavings] = useState(true);
   const [smart, setSmart] = useState(false);
+  const [randomTime, setRandomTime] = useState(false);
   const [name, setName] = useState("");
   const [notUs, setNotUs] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -70,6 +74,10 @@ export function PlanForm({ editId, copyId }: { editId?: bigint; copyId?: bigint 
     setSmart(plan.smart);
     setLoaded(true);
   }, [plan, loaded]);
+  // The random-time setting lives in its own contract and may load after the plan.
+  useEffect(() => {
+    if (editing) setRandomTime(planRandom.on);
+  }, [editing, planRandom.on]);
 
   // Opened from a shared basket link: start from its mix. The link's amounts only set the proportions.
   // Either a short link to basket #copyId (read from the chain) or a long link carrying the mix.
@@ -189,6 +197,14 @@ export function PlanForm({ editId, copyId }: { editId?: bigint; copyId?: bigint 
             ? { address: dep.dcac, abi: dcacAbi, functionName: "createSharedPlan", args: [creator, ...args] as const }
             : { address: dep.dcac, abi: dcacAbi, functionName: "createPlan", args },
         );
+      }
+      const wantRandom = randomReady && randomTime && interval >= RANDOM_MIN_INTERVAL;
+      if (editing && plan) {
+        if (randomReady && wantRandom !== planRandom.on)
+          calls.push({ address: RANDOM_KEEPER.address, abi: randomTimeAbi, functionName: "setRandomTime", args: [plan.id, wantRandom] as const });
+      } else if (wantRandom) {
+        // The new plan's id isn't known yet: this sets it on the wallet's newest plan, created just above.
+        calls.push({ address: RANDOM_KEEPER.address, abi: randomTimeAbi, functionName: "setRandomTimeLatest", args: [true] as const });
       }
       await send(calls as never);
       go(editing ? `/plan/${editId}` : "/");
@@ -530,6 +546,18 @@ export function PlanForm({ editId, copyId }: { editId?: bigint; copyId?: bigint 
               </div>
             </div>
             <input type="checkbox" checked={smart} onChange={(e) => setSmart(e.target.checked)} className="mt-1 h-5 w-5 accent-brand" />
+          </label>
+        )}
+        {randomReady && interval >= RANDOM_MIN_INTERVAL && (
+          <label className="flex items-start justify-between gap-4">
+            <div>
+              <div className="font-semibold">Random buy time</div>
+              <div className="mt-0.5 text-sm text-muted">
+                Each buy happens at a random moment in the {halfWindow(interval)} after it's due, instead of at the same minute every time.
+                Nobody can tell when in advance, and your schedule doesn't shift: still one buy {every(interval)}.
+              </div>
+            </div>
+            <input type="checkbox" checked={randomTime} onChange={(e) => setRandomTime(e.target.checked)} className="mt-1 h-5 w-5 accent-brand" />
           </label>
         )}
         <div>

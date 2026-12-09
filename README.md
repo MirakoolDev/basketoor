@@ -101,7 +101,7 @@ There are no tokenized stocks on Base Sepolia, so the script deploys the ten Coi
 ### Hosted keeper (KeeperHub)
 
 Mainnet runs on a KeeperHub workflow, "DCAC Keeper (Base)", from the keeper wallet above (gas sponsored by KeeperHub):
-Schedule `*/10 * * * *` → Read Contract `dueCount()` → Condition `duecount.result.n > 0` → (true) Write Contract `executeDue(3)`. Read the count from `result.n`: the step's output is an object, so comparing the whole output never fires. A normal gas estimate is enough: `executeDue` reverts unless each plan it runs has its `gasFor(id)` budget (250k + 700k per asset + 800k with savings, so up to 4.55M) left. Three plans per transaction keeps it under the per-transaction gas cap.
+Schedule `*/10 * * * *` → Read Contract `dueCount()` → Condition `duecount.result.n > 0` → (true) Write Contract `executeDue(3)`. With random buy times turned on (owner, from `#/stocks`), point both contract steps at `RandomTimeKeeper` (`dueCount()`, `run(3)`) instead: it is one of DCAC's keepers and runs a plan with random time on at a random check in the first half of its interval, every other plan as soon as it is due. Read the count from `result.n`: the step's output is an object, so comparing the whole output never fires. A normal gas estimate is enough: `executeDue` reverts unless each plan it runs has its `gasFor(id)` budget (250k + 700k per asset + 800k with savings, so up to 4.55M) left. Three plans per transaction keeps it under the per-transaction gas cap.
 The same workflow works on Base Sepolia (84532); allow its wallet with `DCAC.setKeeper(<KeeperHub wallet>, true)` (the mainnet deploy did this already).
 
 ## Audits

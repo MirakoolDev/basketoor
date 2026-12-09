@@ -15,7 +15,7 @@ Live on Base at [`0xC9A54a67cDC9f78B7D8207fAF46Ff92663a03313`](https://basescan.
 | `src/adapters/BankrIndexRouter.sol` | Venue that buys Bankr index tokens through their Uniswap v4 pool and passes every other swap to the routed adapter (which passes anything without a route to the Aerodrome adapter). Not deployed yet, not audited |
 | `src/feeds/BankrIndexNavFeed.sol` | A Bankr index's buy price: basket value per token from Bankr's IndexLens plus the index fee. Not deployed yet, not audited |
 | `src/mocks/` | Testnet stand-ins |
-| `test/` | `forge test` (105 tests; fork tests run with `BASE_RPC_URL` set) |
+| `test/` | `forge test` (116 tests; fork tests run with `BASE_RPC_URL` set) |
 | `script/DeployTestnet.s.sol` | Local / Base Sepolia deploy with mocks |
 
 Audits and how each finding was resolved: [`AUDIT.md`](AUDIT.md).
